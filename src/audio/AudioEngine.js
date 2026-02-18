@@ -16,12 +16,6 @@
  * delay time. Switching channels just swaps which node has the delay.
  */
 
-function setParam(param, value, ctx) {
-  const now = ctx.currentTime;
-  param.cancelScheduledValues(0);
-  param.setValueAtTime(value, now);
-}
-
 export class AudioEngine {
   constructor() {
     this.audioCtx = null;
@@ -39,6 +33,7 @@ export class AudioEngine {
     this.mix = 1.0;
 
     this._onStreamEnded = null;
+    this._keepAliveVideo = null;
   }
 
   get isCapturing() {
@@ -52,9 +47,7 @@ export class AudioEngine {
   async startCapture() {
     try {
       this.stream = await navigator.mediaDevices.getDisplayMedia({
-        // Video track must stay alive or Chrome kills the capture session.
-        // Request minimum quality to reduce resource usage.
-        video: { width: 1, height: 1, frameRate: 1 },
+        video: true,
         audio: true,
         preferCurrentTab: false,
       });
@@ -72,8 +65,25 @@ export class AudioEngine {
       throw new Error('No audio track found. Make sure to select a tab with audio and check "Share tab audio".');
     }
 
-    // Listen for either audio or video track ending (user stops sharing)
-    this.stream.getTracks().forEach((track) => {
+    // Keep the video track alive by attaching it to a hidden <video> element.
+    // Chrome terminates the entire capture session if the video track is
+    // unused or too small. Consuming it in a muted video element prevents that.
+    const videoTrack = this.stream.getVideoTracks()[0];
+    if (videoTrack) {
+      this._keepAliveVideo = document.createElement('video');
+      this._keepAliveVideo.srcObject = new MediaStream([videoTrack]);
+      this._keepAliveVideo.muted = true;
+      this._keepAliveVideo.setAttribute('playsinline', '');
+      this._keepAliveVideo.style.cssText =
+        'position:fixed;top:-9999px;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none';
+      document.body.appendChild(this._keepAliveVideo);
+      this._keepAliveVideo.play().catch(() => {});
+    }
+
+    // Only listen for the AUDIO track ending (user clicks "Stop sharing"
+    // which ends all tracks, or audio specifically ends). Don't listen on
+    // the video track — if it ends independently the audio may still work.
+    audioTracks.forEach((track) => {
       track.addEventListener('ended', () => {
         this.stopCapture();
         if (this._onStreamEnded) this._onStreamEnded();
@@ -91,7 +101,6 @@ export class AudioEngine {
 
   _buildGraph() {
     const ctx = this.audioCtx;
-    const now = ctx.currentTime;
 
     this.source = ctx.createMediaStreamSource(this.stream);
     this.splitter = ctx.createChannelSplitter(2);
@@ -101,36 +110,21 @@ export class AudioEngine {
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.8;
 
-    this.delayNodeL = ctx.createDelay(0.1);
-    this.delayNodeR = ctx.createDelay(0.1);
-
-    // Source -> splitter
     this.source.connect(this.splitter);
-
-    // L channel through its delay node
-    this.splitter.connect(this.delayNodeL, 0);
-    this.delayNodeL.connect(this.merger, 0, 0);
-
-    // R channel through its delay node
-    this.splitter.connect(this.delayNodeR, 1);
-    this.delayNodeR.connect(this.merger, 0, 1);
-
-    // Output
     this.merger.connect(this.analyser);
     this.analyser.connect(ctx.destination);
 
-    // Set initial delay values (no ramp needed, graph just started)
-    const delay = this.effectiveDelay;
-    if (this.delayChannel === 'left') {
-      this.delayNodeL.delayTime.setValueAtTime(delay, now);
-      this.delayNodeR.delayTime.setValueAtTime(0, now);
-    } else {
-      this.delayNodeR.delayTime.setValueAtTime(delay, now);
-      this.delayNodeL.delayTime.setValueAtTime(0, now);
-    }
+    this._connectDelayNodes();
   }
 
   stopCapture() {
+    if (this._keepAliveVideo) {
+      this._keepAliveVideo.pause();
+      this._keepAliveVideo.srcObject = null;
+      this._keepAliveVideo.remove();
+      this._keepAliveVideo = null;
+    }
+
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());
       this.stream = null;
@@ -169,17 +163,39 @@ export class AudioEngine {
   }
 
   _applyDelay() {
-    if (!this.delayNodeL || !this.delayNodeR || !this.audioCtx) return;
+    if (!this.splitter || !this.merger || !this.audioCtx) return;
+    this._connectDelayNodes();
+  }
 
+  _connectDelayNodes() {
+    const ctx = this.audioCtx;
     const delay = this.effectiveDelay;
 
-    if (this.delayChannel === 'left') {
-      setParam(this.delayNodeL.delayTime, delay, this.audioCtx);
-      setParam(this.delayNodeR.delayTime, 0, this.audioCtx);
-    } else {
-      setParam(this.delayNodeR.delayTime, delay, this.audioCtx);
-      setParam(this.delayNodeL.delayTime, 0, this.audioCtx);
+    if (this.delayNodeL) {
+      try { this.delayNodeL.disconnect(); } catch {}
     }
+    if (this.delayNodeR) {
+      try { this.delayNodeR.disconnect(); } catch {}
+    }
+
+    this.splitter.disconnect();
+
+    this.delayNodeL = ctx.createDelay(0.1);
+    this.delayNodeR = ctx.createDelay(0.1);
+
+    if (this.delayChannel === 'left') {
+      this.delayNodeL.delayTime.value = delay;
+      this.delayNodeR.delayTime.value = 0;
+    } else {
+      this.delayNodeR.delayTime.value = delay;
+      this.delayNodeL.delayTime.value = 0;
+    }
+
+    this.splitter.connect(this.delayNodeL, 0);
+    this.delayNodeL.connect(this.merger, 0, 0);
+
+    this.splitter.connect(this.delayNodeR, 1);
+    this.delayNodeR.connect(this.merger, 0, 1);
   }
 
   getAnalyserNode() {
