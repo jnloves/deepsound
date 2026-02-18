@@ -1,17 +1,27 @@
 /**
- * AudioEngine — manages the Web Audio API graph for binaural stereo widening.
+ * AudioEngine — binaural stereo widening via simple channel delay.
+ *
+ * The effect replicates the AirPods offset bug: one channel is delayed
+ * by a few milliseconds relative to the other. No dry/wet crossfading
+ * (which causes comb filtering). The "mix" control simply scales the
+ * effective delay amount.
  *
  * Signal flow:
  *   MediaStreamSource -> ChannelSplitter(2)
- *     ch0 (left)  -> dryGainL ---------> ChannelMerger(ch0)
- *                  -> DelayNode -> wetGainL -> ChannelMerger(ch0)
- *     ch1 (right) -> dryGainR ---------> ChannelMerger(ch1)
- *                  -> DelayNode -> wetGainR -> ChannelMerger(ch1)
+ *     ch0 -> DelayNode(L) -> ChannelMerger(ch0)
+ *     ch1 -> DelayNode(R) -> ChannelMerger(ch1)
  *   ChannelMerger -> AnalyserNode -> destination
  *
- * Only the selected delay channel (left or right) has the delay active;
- * the other channel passes through dry-only.
+ * One delay node is set to 0 (pass-through), the other to the target
+ * delay time. Switching channels just swaps which node has the delay.
  */
+
+function setParam(param, value, ctx) {
+  const now = ctx.currentTime;
+  param.cancelScheduledValues(0);
+  param.setValueAtTime(value, now);
+}
+
 export class AudioEngine {
   constructor() {
     this.audioCtx = null;
@@ -23,13 +33,9 @@ export class AudioEngine {
 
     this.delayNodeL = null;
     this.delayNodeR = null;
-    this.dryGainL = null;
-    this.dryGainR = null;
-    this.wetGainL = null;
-    this.wetGainR = null;
 
     this.delayChannel = 'right';
-    this.delayTime = 0.015;
+    this.delayTime = 0.002;
     this.mix = 1.0;
 
     this._onStreamEnded = null;
@@ -39,10 +45,16 @@ export class AudioEngine {
     return this.stream !== null && this.stream.active;
   }
 
+  get effectiveDelay() {
+    return this.delayTime * this.mix;
+  }
+
   async startCapture() {
     try {
       this.stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
+        // Video track must stay alive or Chrome kills the capture session.
+        // Request minimum quality to reduce resource usage.
+        video: { width: 1, height: 1, frameRate: 1 },
         audio: true,
         preferCurrentTab: false,
       });
@@ -53,20 +65,19 @@ export class AudioEngine {
       throw err;
     }
 
-    // Stop the video track immediately — we only want audio
-    const videoTracks = this.stream.getVideoTracks();
-    videoTracks.forEach((track) => track.stop());
-
     const audioTracks = this.stream.getAudioTracks();
     if (audioTracks.length === 0) {
+      this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
       throw new Error('No audio track found. Make sure to select a tab with audio and check "Share tab audio".');
     }
 
-    // Listen for the audio track ending (user stops sharing)
-    audioTracks[0].addEventListener('ended', () => {
-      this.stopCapture();
-      if (this._onStreamEnded) this._onStreamEnded();
+    // Listen for either audio or video track ending (user stops sharing)
+    this.stream.getTracks().forEach((track) => {
+      track.addEventListener('ended', () => {
+        this.stopCapture();
+        if (this._onStreamEnded) this._onStreamEnded();
+      });
     });
 
     this.audioCtx = new AudioContext();
@@ -80,50 +91,43 @@ export class AudioEngine {
 
   _buildGraph() {
     const ctx = this.audioCtx;
+    const now = ctx.currentTime;
 
     this.source = ctx.createMediaStreamSource(this.stream);
     this.splitter = ctx.createChannelSplitter(2);
     this.merger = ctx.createChannelMerger(2);
 
-    // Analyser for visualizer
     this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.8;
 
-    // Delay nodes for each channel
     this.delayNodeL = ctx.createDelay(0.1);
     this.delayNodeR = ctx.createDelay(0.1);
 
-    // Gain nodes: dry (unprocessed) and wet (delayed) for each channel
-    this.dryGainL = ctx.createGain();
-    this.dryGainR = ctx.createGain();
-    this.wetGainL = ctx.createGain();
-    this.wetGainR = ctx.createGain();
-
-    // Wire up: source -> splitter
+    // Source -> splitter
     this.source.connect(this.splitter);
 
-    // Left channel (ch0)
-    this.splitter.connect(this.dryGainL, 0);
+    // L channel through its delay node
     this.splitter.connect(this.delayNodeL, 0);
-    this.delayNodeL.connect(this.wetGainL);
-    this.dryGainL.connect(this.merger, 0, 0);
-    this.wetGainL.connect(this.merger, 0, 0);
+    this.delayNodeL.connect(this.merger, 0, 0);
 
-    // Right channel (ch1)
-    this.splitter.connect(this.dryGainR, 1);
+    // R channel through its delay node
     this.splitter.connect(this.delayNodeR, 1);
-    this.delayNodeR.connect(this.wetGainR);
-    this.dryGainR.connect(this.merger, 0, 1);
-    this.wetGainR.connect(this.merger, 0, 1);
+    this.delayNodeR.connect(this.merger, 0, 1);
 
-    // Merger -> analyser -> output
+    // Output
     this.merger.connect(this.analyser);
     this.analyser.connect(ctx.destination);
 
-    // Apply initial settings
-    this._applyDelayChannel();
-    this._applyMix();
+    // Set initial delay values (no ramp needed, graph just started)
+    const delay = this.effectiveDelay;
+    if (this.delayChannel === 'left') {
+      this.delayNodeL.delayTime.setValueAtTime(delay, now);
+      this.delayNodeR.delayTime.setValueAtTime(0, now);
+    } else {
+      this.delayNodeR.delayTime.setValueAtTime(delay, now);
+      this.delayNodeL.delayTime.setValueAtTime(0, now);
+    }
   }
 
   stopCapture() {
@@ -147,67 +151,34 @@ export class AudioEngine {
     this.analyser = null;
     this.delayNodeL = null;
     this.delayNodeR = null;
-    this.dryGainL = null;
-    this.dryGainR = null;
-    this.wetGainL = null;
-    this.wetGainR = null;
   }
 
   setDelayTime(seconds) {
     this.delayTime = seconds;
-    if (!this.audioCtx) return;
-
-    const now = this.audioCtx.currentTime;
-    if (this.delayChannel === 'left') {
-      this.delayNodeL.delayTime.linearRampToValueAtTime(seconds, now + 0.02);
-      this.delayNodeR.delayTime.linearRampToValueAtTime(0, now + 0.02);
-    } else {
-      this.delayNodeR.delayTime.linearRampToValueAtTime(seconds, now + 0.02);
-      this.delayNodeL.delayTime.linearRampToValueAtTime(0, now + 0.02);
-    }
+    this._applyDelay();
   }
 
   setDelayChannel(channel) {
     this.delayChannel = channel;
-    this._applyDelayChannel();
-    this._applyMix();
+    this._applyDelay();
   }
 
   setMix(value) {
     this.mix = value;
-    this._applyMix();
+    this._applyDelay();
   }
 
-  _applyDelayChannel() {
-    if (!this.audioCtx) return;
+  _applyDelay() {
+    if (!this.delayNodeL || !this.delayNodeR || !this.audioCtx) return;
 
-    const now = this.audioCtx.currentTime;
-    if (this.delayChannel === 'left') {
-      this.delayNodeL.delayTime.linearRampToValueAtTime(this.delayTime, now + 0.02);
-      this.delayNodeR.delayTime.linearRampToValueAtTime(0, now + 0.02);
-    } else {
-      this.delayNodeR.delayTime.linearRampToValueAtTime(this.delayTime, now + 0.02);
-      this.delayNodeL.delayTime.linearRampToValueAtTime(0, now + 0.02);
-    }
-  }
-
-  _applyMix() {
-    if (!this.audioCtx) return;
-
-    const now = this.audioCtx.currentTime;
-    const wet = this.mix;
-    const dry = 1.0 - wet;
+    const delay = this.effectiveDelay;
 
     if (this.delayChannel === 'left') {
-      this.dryGainL.gain.linearRampToValueAtTime(dry, now + 0.02);
-      this.wetGainL.gain.linearRampToValueAtTime(wet, now + 0.02);
-      this.dryGainR.gain.linearRampToValueAtTime(1, now + 0.02);
-      this.wetGainR.gain.linearRampToValueAtTime(0, now + 0.02);
+      setParam(this.delayNodeL.delayTime, delay, this.audioCtx);
+      setParam(this.delayNodeR.delayTime, 0, this.audioCtx);
     } else {
-      this.dryGainR.gain.linearRampToValueAtTime(dry, now + 0.02);
-      this.wetGainR.gain.linearRampToValueAtTime(wet, now + 0.02);
-      this.dryGainL.gain.linearRampToValueAtTime(1, now + 0.02);
-      this.wetGainL.gain.linearRampToValueAtTime(0, now + 0.02);
+      setParam(this.delayNodeR.delayTime, delay, this.audioCtx);
+      setParam(this.delayNodeL.delayTime, 0, this.audioCtx);
     }
   }
 

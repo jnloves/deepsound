@@ -14,9 +14,9 @@ function BrowserWarning() {
   if (isSupported) return null;
 
   return (
-    <div className="w-full p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm text-center">
+    <div className="w-full max-w-lg mx-auto p-3 rounded-xl bg-amber-50/80 border border-amber-200/60 text-amber-700 text-xs text-center font-medium">
       Your browser does not support tab audio capture.
-      Please use <strong>Chrome</strong> or <strong>Edge</strong> for the full experience.
+      Please use <strong>Chrome</strong> or <strong>Edge</strong>.
     </div>
   );
 }
@@ -25,11 +25,11 @@ function ErrorBanner({ message, onDismiss }) {
   if (!message) return null;
 
   return (
-    <div className="w-full p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-3">
+    <div className="w-full max-w-lg mx-auto p-3 rounded-xl bg-red-50/80 border border-red-200/60 text-red-600 text-xs flex items-start gap-3 font-medium">
       <span className="flex-1">{message}</span>
       <button
         onClick={onDismiss}
-        className="text-red-400 hover:text-red-600 font-bold cursor-pointer"
+        className="text-red-400 hover:text-red-600 font-bold cursor-pointer leading-none"
       >
         &times;
       </button>
@@ -54,17 +54,22 @@ function App() {
   } = useAudioEngine();
 
   return (
-    <div className="min-h-screen bg-background flex flex-col items-center">
-      <div className="w-full max-w-lg px-6 pb-12 flex flex-col items-center gap-6">
+    <div className="h-screen flex flex-col overflow-hidden">
+      {/* Top bar: header + status */}
+      <div className="flex-none flex flex-col items-center px-6 pt-5 pb-2 gap-2">
         <Header />
-
         <StatusIndicator isCapturing={isCapturing} error={error} />
-
         <BrowserWarning />
         <ErrorBanner message={error} onDismiss={clearError} />
+      </div>
 
+      {/* Center: sphere visualizer fills available space */}
+      <div className="flex-1 min-h-0 px-6">
         <Visualizer getAnalyserNode={getAnalyserNode} isCapturing={isCapturing} />
+      </div>
 
+      {/* Bottom: button + controls */}
+      <div className="flex-none flex flex-col items-center px-6 pt-3 pb-5 gap-4">
         <CaptureButton
           isCapturing={isCapturing}
           onStart={startCapture}
@@ -72,7 +77,8 @@ function App() {
         />
 
         {isCapturing && (
-          <div className="w-full bg-white rounded-2xl border border-border shadow-sm p-6 transition-all">
+          <div className="w-full max-w-xl bg-white/80 backdrop-blur-sm rounded-2xl px-6 py-5
+                        shadow-lg shadow-slate-900/[0.03] ring-1 ring-black/[0.04]">
             <Controls
               delayTime={delayTime}
               delayChannel={delayChannel}
@@ -84,9 +90,9 @@ function App() {
           </div>
         )}
 
-        <footer className="mt-8 text-center text-xs text-text-secondary">
-          Works best with headphones. Use Chrome or Edge for tab audio capture.
-        </footer>
+        <p className="text-[10px] text-text-secondary/50 tracking-wide">
+          Best with headphones &middot; Chrome or Edge recommended
+        </p>
       </div>
     </div>
   );

@@ -2,11 +2,13 @@ export function DelaySlider({ value, onChange }) {
   const ms = Math.round(value * 1000);
 
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2.5">
       <div className="flex items-center justify-between">
-        <label className="text-sm font-medium text-gray-700">Delay</label>
-        <span className="text-sm font-mono text-text-secondary tabular-nums">
-          {ms} ms
+        <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider">
+          Delay
+        </label>
+        <span className="text-sm font-semibold text-text tabular-nums">
+          {ms}<span className="text-text-secondary font-normal ml-0.5">ms</span>
         </span>
       </div>
       <input

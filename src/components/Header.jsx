@@ -1,11 +1,13 @@
 export function Header() {
   return (
-    <header className="text-center pt-12 pb-8">
-      <h1 className="text-4xl font-bold tracking-tight text-gray-900">
-        Deep<span className="text-primary">Sound</span>
+    <header className="text-center">
+      <h1 className="text-3xl font-bold tracking-tight">
+        <span className="bg-gradient-to-r from-primary via-accent to-primary-light bg-clip-text text-transparent">
+          DeepSound
+        </span>
       </h1>
-      <p className="mt-2 text-base text-text-secondary">
-        Binaural stereo widening for any audio
+      <p className="mt-1 text-[11px] tracking-widest text-text-secondary font-medium uppercase">
+        Binaural stereo widening
       </p>
     </header>
   );
