@@ -14,9 +14,8 @@ function BrowserWarning() {
   if (isSupported) return null;
 
   return (
-    <div className="w-full max-w-lg mx-auto p-3 rounded-xl bg-amber-50/80 border border-amber-200/60 text-amber-700 text-xs text-center font-medium">
-      Your browser does not support tab audio capture.
-      Please use <strong>Chrome</strong> or <strong>Edge</strong>.
+    <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 text-[10px] text-center font-medium tracking-wide">
+      Browser not supported. Use <strong>Chrome</strong> or <strong>Edge</strong>.
     </div>
   );
 }
@@ -25,11 +24,11 @@ function ErrorBanner({ message, onDismiss }) {
   if (!message) return null;
 
   return (
-    <div className="w-full max-w-lg mx-auto p-3 rounded-xl bg-red-50/80 border border-red-200/60 text-red-600 text-xs flex items-start gap-3 font-medium">
+    <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 max-w-sm px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs flex items-start gap-3 font-medium">
       <span className="flex-1">{message}</span>
       <button
         onClick={onDismiss}
-        className="text-red-400 hover:text-red-600 font-bold cursor-pointer leading-none"
+        className="text-red-500/60 hover:text-red-400 font-bold cursor-pointer leading-none"
       >
         &times;
       </button>
@@ -54,22 +53,23 @@ function App() {
   } = useAudioEngine();
 
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
-      {/* Top bar: header + status */}
-      <div className="flex-none flex flex-col items-center px-6 pt-5 pb-2 gap-2">
-        <Header />
-        <StatusIndicator isCapturing={isCapturing} error={error} />
-        <BrowserWarning />
-        <ErrorBanner message={error} onDismiss={clearError} />
-      </div>
-
-      {/* Center: sphere visualizer fills available space */}
-      <div className="flex-1 min-h-0 px-6">
+    <div className="h-screen w-screen overflow-hidden relative bg-background">
+      {/* Visualizer fills the entire screen */}
+      <div className="absolute inset-0">
         <Visualizer getAnalyserNode={getAnalyserNode} isCapturing={isCapturing} />
       </div>
 
-      {/* Bottom: button + controls */}
-      <div className="flex-none flex flex-col items-center px-6 pt-3 pb-5 gap-4">
+      {/* Top overlay: header + status */}
+      <div className="absolute top-0 left-0 right-0 z-10 flex flex-col items-center pt-5 gap-2">
+        <Header />
+        <StatusIndicator isCapturing={isCapturing} error={error} />
+      </div>
+
+      <BrowserWarning />
+      <ErrorBanner message={error} onDismiss={clearError} />
+
+      {/* Bottom overlay: button + controls */}
+      <div className="absolute bottom-0 left-0 right-0 z-10 flex flex-col items-center pb-5 gap-3">
         <CaptureButton
           isCapturing={isCapturing}
           onStart={startCapture}
@@ -77,21 +77,23 @@ function App() {
         />
 
         {isCapturing && (
-          <div className="w-full max-w-xl bg-white/80 backdrop-blur-sm rounded-2xl px-6 py-5
-                        shadow-lg shadow-slate-900/[0.03] ring-1 ring-black/[0.04]">
-            <Controls
-              delayTime={delayTime}
-              delayChannel={delayChannel}
-              mix={mix}
-              onDelayTimeChange={setDelayTime}
-              onDelayChannelChange={setDelayChannel}
-              onMixChange={setMix}
-            />
+          <div className="w-full max-w-lg mx-auto px-4">
+            <div className="bg-black/40 backdrop-blur-xl rounded-2xl px-5 py-4
+                          border border-white/[0.06]">
+              <Controls
+                delayTime={delayTime}
+                delayChannel={delayChannel}
+                mix={mix}
+                onDelayTimeChange={setDelayTime}
+                onDelayChannelChange={setDelayChannel}
+                onMixChange={setMix}
+              />
+            </div>
           </div>
         )}
 
-        <p className="text-[10px] text-text-secondary/50 tracking-wide">
-          Best with headphones &middot; Chrome or Edge recommended
+        <p className="text-[9px] text-text-muted/50 tracking-widest uppercase">
+          Best with headphones
         </p>
       </div>
     </div>
